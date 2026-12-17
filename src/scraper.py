@@ -70,13 +70,9 @@ def convert_vtt_to_json(vtt_file: str) -> List[Dict[str, Any]]:
 
 def convert_srt_to_json(srt_file: str) -> List[Dict[str, Any]]:
     """原生解析 SRT（反思项 5：不再依赖 ffmpeg 做 vtt 转换）"""
-    def ts(t):
-        h, m, rest = t.split(":")
-        s, ms = rest.split(",")
-        return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
-
     results = []
-    blocks = re.split(r"\n\s*\n", open(srt_file, encoding="utf-8-sig").read().strip())
+    with open(srt_file, encoding="utf-8-sig") as handle:
+        blocks = re.split(r"\n\s*\n", handle.read().strip())
     for b in blocks:
         lines = [l.strip() for l in b.splitlines() if l.strip()]
         if len(lines) < 3:
@@ -85,8 +81,8 @@ def convert_srt_to_json(srt_file: str) -> List[Dict[str, Any]]:
         if not m:
             continue
         results.append({
-            "start": format_timestamp(ts(m.group(1))),
-            "end": format_timestamp(ts(m.group(2))),
+            "start": m.group(1).replace(",", "."),
+            "end": m.group(2).replace(",", "."),
             "text": " ".join(lines[2:]),
         })
     return results

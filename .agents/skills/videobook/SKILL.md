@@ -20,7 +20,7 @@ description: 将 YouTube 或 Bilibili 视频生成中文图文电子书，或仅
 
 ### 1. 获取原始字幕
 
-阅读 [acquisition.md](references/acquisition.md)，先下载平台字幕；仅在确认平台无字幕时进入 ASR 分支。使用返回的真实视频 ID，检查标题、时长、章节及字幕首尾，并依据实际字幕正文确认语言；获取失败不能当作空字幕成功处理。
+阅读 [acquisition.md](references/acquisition.md)。用户提供素材时使用附件分支，否则先下载平台字幕，仅在确认平台无字幕时进入 ASR 分支。使用返回的真实视频 ID，检查标题、时长、章节及字幕首尾，并依据实际字幕正文确认语言。获取失败不能当作空字幕成功处理。
 
 ```bash
 python src/pipeline.py checkpoint <video_id> transcript

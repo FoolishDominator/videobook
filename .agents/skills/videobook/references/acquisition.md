@@ -1,5 +1,17 @@
 # 字幕获取与 ASR
 
+## 用户提供的附件
+
+用户从手机提供原链接和附件时，从项目根目录按下面的命令导入。优先使用原始 SRT 或 VTT。用户明确提供 MP4 作为转写素材时，即使平台不可达也可以直接从附件转写。如果只有链接而且被平台或云端访问策略拦截，说明原因并请用户直接在当前聊天附上有权使用的素材。不要索要登录 cookies 或把访问失败当作平台没有字幕。
+
+```bash
+python src/import_upload.py "<VIDEO_URL>" --title "<TITLE>" --video "<MP4>" --subtitles "<SRT_OR_VTT>"
+python src/import_upload.py "<VIDEO_URL>" --title "<TITLE>" --subtitles "<SRT_OR_VTT>" --duration <SECONDS>
+python src/import_upload.py "<VIDEO_URL>" --title "<TITLE>" --video "<MP4>"
+```
+
+按实际附件选择一条命令。用含视频 ID 的原始链接，去掉分享追踪参数并保留分 P 等必要信息。核对标题，只有字幕时核实源视频实际时长，不能用字幕末尾代替。导入仅用于新视频目录，已有目录先查状态。保留原始字幕与 `acquisition.json`。有字幕时直接核验 `transcript.json`，仅有 MP4 时按下文 ASR 步骤使用导入返回的视频 ID 试跑并转写，脚本自动使用本地视频和元数据。模型未缓存时仍需访问模型源。用户提供的 MP4 可直接用于[本地抽帧](capture.md#选择路径)。
+
 ## 平台字幕
 
 ```bash

@@ -99,7 +99,7 @@ def main() -> None:
         out = os.path.join(imgdir, "shot_" + ts.replace(":", "_") + ".png")
         cmd = [
             ff, "-hide_banner", "-loglevel", "error",
-            "-ss", str(sec), "-i", src,
+            "-ss", str(sec), "-protocol_whitelist", "file,pipe", "-i", src,
             "-frames:v", "1", "-y", out,
         ]
         subprocess.run(cmd, check=True)

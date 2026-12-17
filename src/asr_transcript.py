@@ -37,9 +37,25 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(BASE, "src"))
 
 from config import get_video_dir  # noqa: E402
+from validate import video_directory
 
 DEFAULT_MODEL = "large-v3"
 SR = 16000
+
+
+def decode_audio(path):
+    """Send a 16 kHz mono waveform to Whisper without its version-sensitive PyAV wrapper."""
+    import imageio_ffmpeg
+    import numpy as np
+
+    result = subprocess.run([
+        imageio_ffmpeg.get_ffmpeg_exe(), "-nostdin", "-v", "error",
+        "-protocol_whitelist", "file,pipe", "-i", os.path.abspath(path),
+        "-map", "0:a:0", "-ac", "1", "-ar", str(SR), "-f", "f32le", "pipe:1",
+    ], stdout=subprocess.PIPE, check=True)
+    if not result.stdout:
+        raise ValueError("未能解码出音频")
+    return np.frombuffer(result.stdout, dtype="<f4")
 
 
 def setup_cuda_dlls():
@@ -154,7 +170,8 @@ def fetch_meta(out_dir: str, url: str) -> dict:
                 os.remove(ck)
             if os.path.exists(temporary):
                 os.remove(temporary)
-    d = json.load(open(p, encoding="utf-8"))
+    with open(p, encoding="utf-8") as handle:
+        d = json.load(handle)
     chapters = []
     for c in d.get("chapters") or []:
         chapters.append({
@@ -163,7 +180,7 @@ def fetch_meta(out_dir: str, url: str) -> dict:
             "title": (c.get("title") or "").strip(),
         })
     return {"title": d.get("title") or "", "duration": float(d.get("duration") or 0),
-            "chapters": chapters}
+            "chapters": chapters, "upload_url": d.get("videobook_upload_url")}
 
 
 _CJK = "\\u4e00-\\u9fff\\u3400-\\u4dbf\\u3000-\\u303f\\uff00-\\uffef"
@@ -240,6 +257,7 @@ def main():
     args = ap.parse_args()
 
     vid = norm_id(args.video)
+    video_directory(vid)
     url = video_url_of(vid)
     out_dir = get_video_dir(vid)
     os.makedirs(out_dir, exist_ok=True)
@@ -251,14 +269,21 @@ def main():
             prompt = io.open(pf, encoding="utf-8-sig").read().strip()
             print(f">> 使用领域术语提示: {pf}（{len(prompt)} 字）")
 
-    audio = ensure_audio(out_dir, url)
     meta = fetch_meta(out_dir, url)
+    if meta["upload_url"]:
+        url = meta["upload_url"]
+        audio = os.path.join(out_dir, "video_source.mp4")
+    else:
+        audio = ensure_audio(out_dir, url)
+    wav = decode_audio(audio)
+    total = len(wav) / SR
+    print(f">> 音频解码完成，实际时长 {total:.0f}s")
     duration = meta["duration"]
     print(f">> 标题: {meta['title']}  时长: {duration:.0f}s ({hhmmss(duration)})")
     print(f">> 官方章节: {len(meta['chapters'])} 个")
 
     setup_cuda_dlls()
-    from faster_whisper import WhisperModel, decode_audio
+    from faster_whisper import WhisperModel
     import ctranslate2
 
     device = args.device
@@ -270,10 +295,6 @@ def main():
     t0 = time.time()
     model = WhisperModel(args.model, device=device, compute_type=ctype)
     print(f">> 模型就绪，用时 {time.time() - t0:.1f}s")
-
-    wav = decode_audio(audio, sampling_rate=SR)
-    total = len(wav) / SR
-    print(f">> 音频解码完成，实际时长 {total:.0f}s")
 
     prog = os.path.join(out_dir, "_asr_progress.jsonl")
     resume_at = 0.0
@@ -332,7 +353,8 @@ def main():
                 print(f"   [{hhmmss(r['start'])}] {r['text']}")
         return
 
-    rows = [json.loads(x) for x in open(prog, encoding="utf-8") if x.strip()]
+    with open(prog, encoding="utf-8") as handle:
+        rows = [json.loads(x) for x in handle if x.strip()]
     rows.sort(key=lambda r: r["start"])
     segs = [{"start": hhmmss(r["start"]), "end": hhmmss(r["end"]), "text": r["text"]}
             for r in rows if r["text"]]
