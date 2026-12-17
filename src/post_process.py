@@ -8,6 +8,7 @@ import os
 import re
 import urllib.parse as urlparse
 import markdown
+from html import escape
 
 # ─────────────────────────────────────────────
 # 平台检测与 ID 提取
@@ -53,9 +54,18 @@ def make_video_card(platform: str, video_id: str, video_url: str, timestamp: str
 
     # 若已提供页内截图，则渲染静态截图卡片（真·截图模式）
     if image_rel:
+        if platform == "youtube":
+            open_url = f"https://www.youtube.com/watch?v={video_id}&t={seconds}s"
+            open_label = "在 YouTube 中打开"
+        else:
+            parsed = urlparse.urlsplit(video_url)
+            query = dict(urlparse.parse_qsl(parsed.query))
+            query["t"] = str(seconds)
+            open_url = urlparse.urlunsplit(parsed._replace(query=urlparse.urlencode(query)))
+            open_label = "在 B 站中打开" if platform == "bilibili" else "在原视频中打开"
         return f'''<div class="video-card screenshot-card">
   <img src="{image_rel}" alt="{description}" loading="lazy">
-  <p class="video-caption">📷 {description}<br><a href="{video_url}?t={seconds}" target="_blank" rel="noopener">在 B 站中打开 ({timestamp})</a></p>
+  <p class="video-caption">📷 {description}<br><a href="{escape(open_url, quote=True)}" target="_blank" rel="noopener">{open_label} ({timestamp})</a></p>
 </div>'''
 
     if platform == "youtube":
@@ -169,6 +179,9 @@ def process_markdown(video_url: str, md_file: str):
     # 2) 将 Markdown 转为精美的 HTML
     print(">> 正在生成 HTML 电子书...")
     html_output = md_to_html(content, title)
+    if os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(md_file)), "assets", "mermaid.min.js")):
+        html_output = html_output.replace('src="https://cdn.jsdelivr.net/npm/mermaid@10.6.1/dist/mermaid.min.js"',
+                                          'src="assets/mermaid.min.js"')
 
     # 3) 保存 HTML 文件
     html_file = md_file.replace('.md', '.html')

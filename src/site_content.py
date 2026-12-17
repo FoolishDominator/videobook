@@ -7,7 +7,7 @@ import re
 import shutil
 from urllib.parse import quote, unquote
 
-from site_index import SITE_URL, note_url
+from site_index import SECTIONS, SITE_URL, note_url
 
 
 def content_path(root, folder):
@@ -50,7 +50,7 @@ def read_files(directory):
             for p in directory.rglob("*") if p.is_file()}
 
 
-def prepare_note(source, meta, site_root, *, published=False):
+def prepare_note(source, meta, site_root, *, published=False, section="lessons"):
     """Keep public payloads, trim unused images, and share identical Mermaid bundles."""
     source = Path(source)
     if published:
@@ -85,15 +85,28 @@ def prepare_note(source, meta, site_root, *, published=False):
     html = re.sub(r'\n?<!-- publication-navigation -->.*?<!-- /publication-navigation -->\n?',
                   "\n", html, flags=re.S)
     html = re.sub(r'''\s*<link\b(?=[^>]*\brel=["']canonical["'])[^>]*>''', "", html, flags=re.I)
-    canonical = escape(SITE_URL + note_url(meta["folder"]), quote=True)
+    canonical = escape(SITE_URL + note_url(meta["folder"], section=section), quote=True)
     html = re.sub(r"</head>", f'    <link rel="canonical" href="{canonical}">\n</head>', html, count=1, flags=re.I)
-    if meta.get("course"):
+    if section == "podcast":
+        series_link = ""
+        if meta.get("series"):
+            series_href = f'/podcast/series/{quote(meta["series_slug"], safe="")}/'
+            series_link = f' · <a href="{series_href}">{escape(meta["series"])}</a>'
+        navigation = ('\n<!-- publication-navigation -->\n'
+                      '<nav aria-label="栏目导航" style="margin:0 0 1.5rem;font-size:14px">'
+                      '<a href="/">首页</a> · '
+                      f'<a href="/{section}/">{SECTIONS[section][0]}</a>{series_link}</nav>\n'
+                      '<!-- /publication-navigation -->\n')
+    elif meta.get("course"):
         course_href = f'/lessons/courses/{quote(meta["course_slug"], safe="")}/'
         navigation = ('\n<!-- publication-navigation -->\n'
                       '<nav aria-label="课程导航" style="margin:0 0 1.5rem;font-size:14px">'
                       '<a href="/lessons/">Lessons</a> · '
                       f'<a href="{course_href}">{escape(meta["course"])}</a></nav>\n'
                       '<!-- /publication-navigation -->\n')
+    else:
+        navigation = ""
+    if navigation:
         article = r'''(<article\b[^>]*\bclass=["'][^"']*\bbook-content\b[^"']*["'][^>]*>)\s*'''
         anchor = article if re.search(article, html, flags=re.I) else r"(<body\b[^>]*>)\s*"
         html = re.sub(anchor, lambda match: match[1] + navigation,

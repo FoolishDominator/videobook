@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -136,13 +137,16 @@ def recycle_paths(paths, root):
             checked_tree(path)
     if not paths:
         return
-    require(os.name == "nt", "This recycler requires Windows; retain files and use the host's recycle-bin tool")
-    result = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command",
-         Path(__file__).with_name("recycle.ps1").read_text(encoding="utf-8")],
-        input=json.dumps({"root": str(Path(root).resolve()), "paths": [str(path) for path in paths]}, ensure_ascii=True),
-        text=True, capture_output=True,
-    )
+    if sys.platform.startswith("linux"):
+        result = subprocess.run(["gio", "trash", "--", *map(str, paths)], text=True, capture_output=True)
+    else:
+        require(os.name == "nt", "No supported recycle bin on this host; retain files")
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command",
+             Path(__file__).with_name("recycle.ps1").read_text(encoding="utf-8")],
+            input=json.dumps({"root": str(Path(root).resolve()), "paths": [str(path) for path in paths]}, ensure_ascii=True),
+            text=True, capture_output=True,
+        )
     if result.returncode:
         raise OSError(result.stderr.strip() or "Recycle bin operation failed; no permanent-delete fallback")
 
@@ -152,7 +156,7 @@ def main(argv=None):
     parser.add_argument("video_id", nargs="*")
     parser.add_argument("--mode", choices=("book", "transcript"), default="book")
     parser.add_argument("--scratch", help="this task's disposable directory under output/_tmp/")
-    parser.add_argument("--apply", action="store_true", help="send the listed files to the Windows Recycle Bin")
+    parser.add_argument("--apply", action="store_true", help="send the listed files to the system trash")
     args = parser.parse_args(argv)
     if not args.video_id and not args.scratch:
         parser.error("provide video_id or --scratch task_name")

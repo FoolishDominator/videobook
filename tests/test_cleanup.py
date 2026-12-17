@@ -121,6 +121,18 @@ class CleanupTests(unittest.TestCase):
                 cleanup.recycle_paths([path], self.directory)
         self.assertEqual(path.read_text(), "temporary")
 
+    def test_linux_trash_only_receives_checked_paths_and_never_deletes_on_failure(self):
+        path = self.write("temporary video.mp4")
+        with patch.object(sys, "platform", "linux"), patch.object(cleanup.subprocess, "run") as backend:
+            backend.return_value = subprocess.CompletedProcess([], 0)
+            cleanup.recycle_paths([path], self.directory)
+            backend.assert_called_once_with(["gio", "trash", "--", str(path.resolve())],
+                                            text=True, capture_output=True)
+            backend.side_effect = FileNotFoundError("gio")
+            with self.assertRaises(FileNotFoundError):
+                cleanup.recycle_paths([path], self.directory)
+        self.assertTrue(path.exists())
+
     def test_cli_defaults_to_preview_and_scopes_scratch(self):
         scratch = self.root / "output" / "_tmp" / "deploy-check"
         scratch.mkdir(parents=True)

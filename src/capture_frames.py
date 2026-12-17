@@ -23,9 +23,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from extract_frames import materialize
+from login_utils import DEFAULT_PROFILE_DIR, find_chrome_exe
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEFAULT_PROFILE_DIR = os.path.join(BASE_DIR, ".capture-profile")
 
 # Hide player chrome while preserving the original video element.
 HIDE_CSS = ("body *{visibility:hidden!important}"
@@ -93,32 +93,11 @@ def frames_missing(timestamps, imgdir):
             if not os.path.exists(os.path.join(imgdir, "shot_" + ts.replace(":", "_") + ".png"))]
 
 
-def find_chrome_exe():
-    candidates = []
-    if sys.platform == "win32":
-        for env in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-            base = os.environ.get(env)
-            if base:
-                candidates.append(os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"))
-    elif sys.platform == "darwin":
-        candidates.append("/Applications/Google Chrome.app/Contents/Google Chrome")
-    else:
-        import shutil
-        for name in ("google-chrome", "google-chrome-stable"):
-            exe = shutil.which(name)
-            if exe:
-                return exe
-    for c in candidates:
-        if c and os.path.exists(c):
-            return c
-    return None
-
-
 def setup_profile(profile_dir: str, open_url: str = "https://www.bilibili.com") -> None:
     """One-time init: open Chrome with the dedicated profile for manual login."""
     exe = find_chrome_exe()
     if not exe:
-        sys.exit("Chrome executable not found")
+        sys.exit("Chrome/Chromium not found. Run: python -m playwright install chromium")
     os.makedirs(profile_dir, exist_ok=True)
     print("opening Chrome with the dedicated capture profile ...")
     print("log in to the platforms you need (bilibili / YouTube) in that window,")
@@ -183,9 +162,10 @@ def _select_youtube_quality(page):
     """Choose the highest enabled resolution in the actual player menu."""
     page.locator("video").hover()
     page.locator(".ytp-settings-button").click(timeout=10000)
-    page.locator(".ytp-panel-menu:visible .ytp-menuitem").filter(
-        has_text=re.compile(r"画质|畫質|清晰度|Quality", re.I)).click(timeout=10000)
     options = page.locator('.ytp-panel-menu:visible [role="menuitemradio"]')
+    if not options.count():
+        page.locator(".ytp-panel-menu:visible .ytp-menuitem").filter(
+            has_text=re.compile(r"画质|畫質|清晰度|Quality", re.I)).click(timeout=10000)
     options.first.wait_for(state="visible", timeout=10000)
     choices = options.evaluate_all("""items => items.map((item,index)=>({
         index, label:item.innerText.trim(), disabled:item.getAttribute('aria-disabled')==='true'
@@ -197,14 +177,46 @@ def _select_youtube_quality(page):
             available.append({**item, "height": int(resolution.group(1))})
     if not available:
         raise RuntimeError("YouTube did not expose selectable quality levels")
-    selected = max(available, key=lambda item: item["height"])
-    options.nth(selected["index"]).click(timeout=10000)
-    # Keep playing until the decoder has switched, then seek/pause for capture.
-    page.wait_for_function("""height => { const v=document.querySelector('video');
-        return v && v.readyState>=2 && Math.min(v.videoWidth,v.videoHeight)>=height;
-    }""", arg=selected["height"], timeout=READY_TIMEOUT_MS)
-    return {"selected": selected["label"], "height": selected["height"],
-            "available": [item["label"] for item in available]}
+    highest = max(item["height"] for item in available)
+    unavailable = []
+    # A Premium upsell may be clickable without being selectable for this account.
+    # Require a checked menu item, and only try alternatives at the same resolution.
+    for selected in [item for item in available if item["height"] == highest]:
+        if not options.count():
+            page.locator(".ytp-settings-button").click(timeout=10000)
+            if not options.count():
+                page.locator(".ytp-panel-menu:visible .ytp-menuitem").filter(
+                    has_text=re.compile(r"画质|畫質|清晰度|Quality", re.I)).click(timeout=10000)
+        options.nth(selected["index"]).click(timeout=10000)
+        if not options.count():
+            page.locator(".ytp-settings-button").click(timeout=10000)
+            if not options.count():
+                page.locator(".ytp-panel-menu:visible .ytp-menuitem").filter(
+                    has_text=re.compile(r"画质|畫質|清晰度|Quality", re.I)).click(timeout=10000)
+        try:
+            page.wait_for_function("""label => Array.from(document.querySelectorAll(
+                '.ytp-panel-menu [role="menuitemradio"]')).some(item =>
+                item.innerText.trim()===label && item.getAttribute('aria-checked')==='true')
+            """, arg=selected["label"], timeout=2000)
+        except Exception:
+            unavailable.append({"label": selected["label"],
+                                "reason": "Player did not accept this option; no checked quality item"})
+            backdrop = page.locator('tp-yt-iron-overlay-backdrop[opened]')
+            if backdrop.count():
+                page.keyboard.press("Escape")
+                backdrop.wait_for(state="hidden", timeout=5000)
+            continue
+        # Keep playing until the decoder has switched, then seek/pause for capture.
+        page.wait_for_function("""height => { const v=document.querySelector('video');
+            return v && v.readyState>=2 && Math.min(v.videoWidth,v.videoHeight)>=height;
+        }""", arg=selected["height"], timeout=READY_TIMEOUT_MS)
+        if options.count():
+            page.locator(".ytp-settings-button").click(timeout=10000)
+        rejected = {item["label"] for item in unavailable}
+        return {"selected": selected["label"], "effective": selected["label"], "height": selected["height"],
+                "available": [item["label"] for item in available if item["label"] not in rejected],
+                "unavailable": unavailable}
+    raise RuntimeError(f"No {highest}p quality option became active: {unavailable}")
 
 
 def _seek_frame(page, sec):
@@ -332,7 +344,7 @@ def _shoot(page, sec, name, imgdir, urls, platform="", report=None):
 
 def _run_capture(p, shots, imgdir, profile_dir, video_id, platform, headless, report=None):
     ctx = p.chromium.launch_persistent_context(
-        profile_dir, channel="chrome", headless=headless,
+        profile_dir, executable_path=find_chrome_exe(p), headless=headless,
         viewport={"width": 1280, "height": 720},
         device_scale_factor=1,
         args=["--autoplay-policy=no-user-gesture-required"])
@@ -365,8 +377,7 @@ def _run_capture(p, shots, imgdir, profile_dir, video_id, platform, headless, re
 
 def try_dedicated(shots, imgdir, profile_dir, video_id="", platform=""):
     """Retry incomplete headless captures in the dedicated visible Chrome."""
-    if not os.path.isdir(profile_dir) or not os.listdir(profile_dir):
-        return "unavailable: capture profile not initialized (run: python capture_frames.py --setup-profile)"
+    # Playwright creates a fresh profile for public videos in a new cloud task.
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:

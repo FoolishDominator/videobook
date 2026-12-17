@@ -11,7 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import publish
-from site_index import build_course_pages, build_index_html
+from site_index import build_course_pages, build_index_html, build_series_pages
 
 
 class PublishTests(unittest.TestCase):
@@ -94,6 +94,114 @@ class PublishTests(unittest.TestCase):
         self.prepare()
         self.assertEqual(self.git(self.site, "rev-parse", "codex/publish-lessons"), tip)
         self.assertEqual(self.git(self.site, "status", "--porcelain"), "")
+
+    def test_podcast_publication_is_separate_linked_and_repeatable(self):
+        self.write(self.video, "book.html", '<html><head><title>Pi</title></head><body>'
+                   '<article class="book-content"><h1>Pi</h1><img src="images/frame.png">'
+                   '</article></body></html>\n')
+        self.write(self.video, "book.md", "# Pi：让编程代理适应你\n")
+        lessons_tree = self.git(self.site, "rev-parse", "HEAD:lessons")
+        self.prepare("--section", "podcast")
+        ref = "codex/publish-podcast"
+        self.assertEqual(self.git(self.site, "rev-parse", f"{ref}:lessons"), lessons_tree)
+        self.assertEqual(self.git(self.site, "status", "--porcelain"), "")
+        files = self.git(self.site, "ls-tree", "-r", "--name-only", ref).splitlines()
+        folder = "podcast/episodes/test-video"
+        self.assertIn(f"{folder}/book.html", files)
+        self.assertIn(f"{folder}/images/frame.png", files)
+        self.assertNotIn(f"{folder}/run.json", files)
+        self.assertNotIn(f"{folder}/transcript.json", files)
+        page = self.git(self.site, "show", f"{ref}:podcast/index.html")
+        self.assertIn("Pi：让编程代理适应你", page)
+        self.assertIn('href="/podcast/" aria-current="page">Podcast</a>', page)
+        for filename in ("book.html", "book.md", "transcript.corrected.txt"):
+            self.assertIn(f'href="/{folder}/{filename}"', page)
+        book = self.git(self.site, "show", f"{ref}:{folder}/book.html")
+        self.assertIn(f'rel="canonical" href="https://foolishdominator.github.io/{folder}/book.html"', book)
+        self.assertIn('href="/podcast/">Podcast</a>', book)
+        self.assertIn('href="/">首页</a>', book)
+        self.git(self.site, "merge", "--ff-only", ref)
+        tip = self.git(self.site, "rev-parse", ref)
+        self.prepare("--section", "podcast")
+        self.assertEqual(self.git(self.site, "rev-parse", ref), tip)
+        self.write(self.video, "book.md", "# Updated Pi title\n")
+        self.prepare("--section", "podcast")
+        meta = json.loads(self.git(self.site, "show", f"{ref}:podcast/manifest.json"))["test-video"]
+        self.assertEqual(meta["folder"], "episodes/test-video")
+        self.assertEqual(meta["title"], "Updated Pi title")
+
+    def test_podcast_rejects_course_membership(self):
+        with self.assertRaises(SystemExit), patch("sys.stderr"):
+            self.prepare("--section", "podcast", "--course", "Finance")
+        self.assertIsNone(publish.branch_tip("codex/publish-podcast", str(self.site)))
+
+    def test_podcast_series_links_survive_updates_and_keep_episode_urls(self):
+        self.write(self.video, "book.html", '<html><head></head><body><article class="book-content">'
+                   '<h1>Wayfinder</h1></article></body></html>')
+        self.prepare("--section", "podcast", "--series", "matt pocock")
+        ref = "codex/publish-podcast"
+        meta = json.loads(self.git(self.site, "show", f"{ref}:podcast/manifest.json"))["test-video"]
+        self.assertEqual(meta["folder"], "episodes/test-video")
+        self.assertEqual(meta["series_slug"], "matt-pocock")
+        listing = self.git(self.site, "show", f"{ref}:podcast/index.html")
+        self.assertIn('href="/podcast/series/matt-pocock/">matt pocock</a>', listing)
+        self.assertNotIn("Course notes", listing)
+        series = self.git(self.site, "show", f"{ref}:podcast/series/matt-pocock/index.html")
+        for filename in ("book.html", "book.md", "transcript.corrected.txt"):
+            self.assertIn(f'href="/podcast/episodes/test-video/{filename}"', series)
+        book = self.git(self.site, "show", f"{ref}:podcast/episodes/test-video/book.html")
+        self.assertIn('href="/podcast/series/matt-pocock/">matt pocock</a>', book)
+        self.git(self.site, "merge", "--ff-only", ref)
+        original = self.git(self.site, "rev-parse", ref)
+        self.prepare("--section", "podcast")
+        self.assertEqual(self.git(self.site, "rev-parse", ref), original)
+        self.write(self.video, "book.md", "# Updated Wayfinder notes\n")
+        self.prepare("--section", "podcast")
+        meta = json.loads(self.git(self.site, "show", f"{ref}:podcast/manifest.json"))["test-video"]
+        self.assertEqual(meta["series"], "matt pocock")
+        self.assertEqual(meta["folder"], "episodes/test-video")
+        self.assertIn("Updated Wayfinder notes", self.git(self.site, "show", f"{ref}:podcast/series/matt-pocock/index.html"))
+        self.git(self.site, "merge", "--ff-only", ref)
+        self.prepare("--section", "podcast", "--series", "Another creator")
+        files = self.git(self.site, "ls-tree", "-r", "--name-only", ref).splitlines()
+        self.assertNotIn("podcast/series/matt-pocock/index.html", files)
+        self.assertIn("podcast/series/another-creator/index.html", files)
+        self.assertIn("podcast/episodes/test-video/book.html", files)
+
+    def test_series_rejects_invalid_membership_and_colliding_pages(self):
+        for args in (("--series", "matt pocock"), ("--section", "podcast", "--series", " ")):
+            with self.subTest(args=args), self.assertRaises(SystemExit), patch("sys.stderr"):
+                self.prepare(*args)
+        with self.assertRaises(ValueError):
+            build_series_pages({"one": {"series": "Matt Pocock"}, "two": {"series": "Matt-Pocock"}})
+        self.write(self.site, "podcast/manifest.json", json.dumps({
+            "older": {"folder": "series/matt-pocock", "title": "Older episode"},
+        }))
+        self.write(self.site, "podcast/series/matt-pocock/book.html", "Existing episode")
+        self.commit(self.site)
+        with self.assertRaises(ValueError):
+            self.prepare("--section", "podcast", "--series", "matt pocock")
+        self.assertIsNone(publish.branch_tip("codex/publish-podcast", str(self.site)))
+
+    def test_series_page_escapes_titles_and_orders_notes_newest_first(self):
+        manifest = {
+            "old": {"folder": "episodes/old", "title": "Old note", "series": "Matt <Pocock>", "updated": "2026-01-01"},
+            "new": {"folder": "episodes/new", "title": "New note", "series": "Matt <Pocock>", "updated": "2026-10-16"},
+            "other": {"folder": "episodes/other", "title": "Ungrouped note"},
+        }
+        listing = build_index_html(manifest, "podcast")
+        self.assertIn("Matt &lt;Pocock&gt;", listing)
+        self.assertIn("Ungrouped note", listing)
+        page = build_series_pages(manifest)["matt-pocock"]
+        self.assertLess(page.index("New note"), page.index("Old note"))
+        self.assertNotIn("Ungrouped note", page)
+
+    def test_podcast_lists_newest_notes_first(self):
+        page = build_index_html({
+            "old": {"folder": "episodes/old", "title": "Old episode", "updated": "2026-01-01"},
+            "new": {"folder": "episodes/new", "title": "New episode", "updated": "2026-10-14"},
+        }, "podcast")
+        self.assertLess(page.index("New episode"), page.index("Old episode"))
 
     def test_pending_publication_is_not_overwritten(self):
         self.prepare()

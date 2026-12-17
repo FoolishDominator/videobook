@@ -14,3 +14,8 @@
 - 每个视频的产物放在 `output/<video_id>/`，原始字幕保持完整。登录配置、cookies 和任务产物不提交到代码仓库。
 - 修改脚本时运行受影响的检查；工作流辅助脚本的离线检查：`python -m unittest discover -s tests`。
 - 更新命令或产物格式时同步其实际调用方和对应 Skill 引用，保留已有成品。
+
+## Codex Cloud
+
+- 准备可复用的 Linux 环境时，按 [云端准备](README.md#codex-cloud) 从本仓库运行 `bash src/setup_cloud.sh`。设置期间只做安装、离线测试和连通性检查，不登录视频平台、不发布笔记。
+- 云端任务使用 `.venv/bin/python`。多仓库工作区从 `videobook` 目录执行本项目命令。只在用户要求发布时按 Skill 使用独立的主页仓库。

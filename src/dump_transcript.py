@@ -9,14 +9,7 @@ if hasattr(sys.stdout, "reconfigure"):
 from scraper import get_transcript
 from config import get_video_dir
 from login_utils import export_cookies
-
-
-def _to_sec(ts):
-    try:
-        h, m, s = (int(x) for x in str(ts).split(":"))
-        return h * 3600 + m * 60 + s
-    except ValueError:
-        return 0
+from validate import seconds
 
 
 def main():
@@ -49,7 +42,12 @@ def main():
     segs = result.get("segments") or []
     dur = float(result.get("duration") or 0)
     if segs and dur > 0:
-        coverage = _to_sec(segs[-1]["end"]) / dur
+        end = segs[-1]["end"]
+        try:
+            coverage = seconds(end) / dur
+        except ValueError:
+            print(f"❌ 字幕结束时间戳无效: {end!r}", file=sys.stderr)
+            sys.exit(2)
         print(f">> 字幕覆盖率自检: {coverage:.1%}（{len(segs)} 段 / 时长 {dur:.0f}s）")
         if coverage < 0.5:
             print("❌ 覆盖率过低，疑似抓取不全（登录态缺失或字幕异常）。")

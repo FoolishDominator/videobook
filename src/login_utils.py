@@ -6,6 +6,8 @@ Windows 上因 Chrome 新版 App-Bound 加密（DPAPI v20）无法解密主 Chro
 导出为 Netscape cookies.txt。导出文件默认落在系统临时目录，由调用方用完即删。
 """
 import os
+import shutil
+import sys
 import tempfile
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -17,6 +19,34 @@ _HOME = {
 }
 
 
+def find_chrome_exe(playwright=None):
+    """Share the same Chrome/Chromium executable for login and capture."""
+    candidates = []
+    if sys.platform == "win32":
+        for env in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            base = os.environ.get(env)
+            if base:
+                candidates.append(os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"))
+    elif sys.platform == "darwin":
+        candidates.append("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    else:
+        for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser"):
+            exe = shutil.which(name)
+            if exe:
+                return exe
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    # Use the full Playwright browser in both headed and headless mode.
+    if playwright is None:
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as p:
+            path = p.chromium.executable_path
+    else:
+        path = playwright.chromium.executable_path
+    return path if os.path.isfile(path) else None
+
+
 def export_cookies(profile_dir=DEFAULT_PROFILE_DIR, out_path=None, platform="bilibili"):
     """以无头 Chrome 打开平台首页激活 cookie，导出为 Netscape 格式文件。
 
@@ -25,13 +55,9 @@ def export_cookies(profile_dir=DEFAULT_PROFILE_DIR, out_path=None, platform="bil
     """
     from playwright.sync_api import sync_playwright
 
-    if out_path is None:
-        fd, out_path = tempfile.mkstemp(prefix="videobook_cookies_", suffix=".txt")
-        os.close(fd)
-
     with sync_playwright() as p:
         ctx = p.chromium.launch_persistent_context(
-            profile_dir, channel="chrome", headless=True)
+            profile_dir, executable_path=find_chrome_exe(p), headless=True)
         try:
             page = ctx.pages[0] if ctx.pages else ctx.new_page()
             page.goto(_HOME.get(platform, _HOME["bilibili"]),
@@ -41,6 +67,9 @@ def export_cookies(profile_dir=DEFAULT_PROFILE_DIR, out_path=None, platform="bil
         finally:
             ctx.close()
 
+    if out_path is None:
+        fd, out_path = tempfile.mkstemp(prefix="videobook_cookies_", suffix=".txt")
+        os.close(fd)
     with open(out_path, "w", encoding="utf-8") as f:
         f.write("# Netscape HTTP Cookie File\n")
         for c in cookies:

@@ -37,7 +37,7 @@ python src/capture_frames.py <video_id> --materialize-only
 python src/capture_frames.py <video_id> "<VIDEO_URL>"
 ```
 
-脚本使用 `.capture-profile/`，先无头运行；页面、解码、画质、定位或截图任一阶段失败，重试备用页面，仍有缺帧再尝试有头模式。读取标签稿中的时间戳、补齐缺失帧并物化图片链接。首次初始化使用 `--setup-profile`；自定义目录使用 `--profile-dir <path>`。
+脚本使用 `.capture-profile/`，首次截帧会自动建立空配置。先无头运行，页面、解码、画质、定位或截图任一阶段失败，重试备用页面，仍有缺帧再尝试有头模式。读取标签稿中的时间戳、补齐缺失帧并物化图片链接。需要登录时使用 `--setup-profile`，云端由用户在当前任务的云桌面完成登录。自定义目录使用 `--profile-dir <path>`。
 
 专用配置与日常 Chrome 分开，需要登录才能使用最高档时先初始化登录态。B 站的流选择和 YouTube 的画质菜单选择均须满足统一画质规则；核验实际生效档位与解码尺寸。脚本以视频本身就绪为依据，不等待无关页面资源加载完成。
 

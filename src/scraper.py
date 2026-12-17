@@ -124,8 +124,8 @@ def fetch_via_ytdlp(video_url: str, cookies_from: str = None, cookies_file: str 
         "--write-auto-subs",
         "--sub-langs", "en.*,zh.*,ai-zh,ai-en",
         "--skip-download",
+        "--no-playlist",
         "--sub-format", "vtt/best",
-        "--no-check-certificates",
         "--ignore-errors",
         "-o", os.path.join(tmp_dir, "%(id)s.%(ext)s"),
         video_url
@@ -266,7 +266,7 @@ def get_transcript(video_url: str, cookies_from: str = None, cookies_file: str =
             return args
 
         # 获取视频基础信息 (用 yt-dlp)
-        cmd_info = [sys.executable, "-m", "yt_dlp", "-j"] + _cookie_args([]) + [video_url]
+        cmd_info = [sys.executable, "-m", "yt_dlp", "-j", "--no-playlist"] + _cookie_args([]) + [video_url]
         print(f">> 正在拉取视频元数据...")
         info_proc = subprocess.run(cmd_info, capture_output=True, text=True,
                                    encoding="utf-8", errors="replace")

@@ -46,7 +46,7 @@ class BrowserCaptureTests(unittest.TestCase):
         cls.html = ('<style>body{margin:0}video{width:640px;height:480px}</style>'
                     '<video muted autoplay loop src="data:video/webm;base64,' + data + '"></video>')
         cls.playwright = sync_playwright().start()
-        cls.browser = cls.playwright.chromium.launch(channel='chrome', headless=True,
+        cls.browser = cls.playwright.chromium.launch(executable_path=capture_frames.find_chrome_exe(cls.playwright), headless=True,
                            ignore_default_args=['--hide-scrollbars'],
                            args=['--autoplay-policy=no-user-gesture-required'])
 
@@ -125,6 +125,63 @@ class BrowserCaptureTests(unittest.TestCase):
         state = capture_frames._seek_frame(self.page, 1)
         self.assertEqual(state['time'], 1)
         self.assertTrue(state['paused'])
+
+    def test_youtube_upsell_does_not_count_as_selected_quality(self):
+        self.route('upsell', self.html + '''
+            <button class="ytp-settings-button" onclick="document.querySelector('#settings').hidden=false">Settings</button>
+            <div class="ytp-panel-menu" id="settings" hidden>
+                <button class="ytp-menuitem" onclick="document.querySelector('#quality').hidden=false">Quality Auto</button>
+            </div>
+            <div class="ytp-panel-menu" id="quality" hidden>
+                <button role="menuitemradio" aria-checked="false" onclick="document.querySelector('tp-yt-iron-overlay-backdrop').hidden=false;document.querySelector('tp-yt-iron-overlay-backdrop').setAttribute('opened','')">240p Premium</button>
+                <button role="menuitemradio" aria-checked="false" onclick="this.setAttribute('aria-checked','true')">240p</button>
+                <button role="menuitemradio">144p</button>
+                <button role="menuitemradio" aria-checked="true">Auto</button>
+            </div>
+            <tp-yt-iron-overlay-backdrop hidden style="position:fixed;inset:0;z-index:999;background:white"></tp-yt-iron-overlay-backdrop>
+            <script>document.addEventListener('keydown',e=>{if(e.key==='Escape'){
+                const b=document.querySelector('tp-yt-iron-overlay-backdrop');b.hidden=true;b.removeAttribute('opened');
+            }});</script>''')
+        self.page.goto('https://capture.test/upsell')
+        capture_frames._wait_for_video(self.page)
+        quality = capture_frames._select_youtube_quality(self.page)
+        self.assertEqual(quality['selected'], '240p')
+        self.assertEqual(quality['effective'], '240p')
+        self.assertEqual(quality['unavailable'][0]['label'], '240p Premium')
+        self.assertNotIn('240p Premium', quality['available'])
+
+    def test_youtube_rejects_unselected_highest_quality_without_downgrading(self):
+        self.route('unselected', self.html + '''
+            <button class="ytp-settings-button" onclick="document.querySelector('#settings').hidden=false">Settings</button>
+            <div class="ytp-panel-menu" id="settings" hidden>
+                <button class="ytp-menuitem" onclick="document.querySelector('#quality').hidden=false">Quality Auto</button>
+            </div>
+            <div class="ytp-panel-menu" id="quality" hidden>
+                <button role="menuitemradio" aria-checked="false">1080p</button>
+                <button role="menuitemradio" onclick="this.setAttribute('aria-checked','true')">240p</button>
+            </div>''')
+        self.page.goto('https://capture.test/unselected')
+        capture_frames._wait_for_video(self.page)
+        with self.assertRaisesRegex(RuntimeError, 'No 1080p quality option became active'):
+            capture_frames._select_youtube_quality(self.page)
+        self.assertNotEqual(self.page.get_by_role('menuitemradio',name='240p',exact=True).get_attribute('aria-checked'),'true')
+
+    def test_youtube_reopens_the_quality_submenu_to_verify_a_closed_selection(self):
+        self.route('submenu', self.html + '''
+            <button class="ytp-settings-button" onclick="document.querySelector(window.qualityVisited ? '#quality' : '#settings').hidden=false">Settings</button>
+            <div class="ytp-panel-menu" id="settings" hidden>
+                <button class="ytp-menuitem" onclick="window.qualityVisited=true;document.querySelector('#settings').hidden=true;document.querySelector('#quality').hidden=false">Quality Auto</button>
+            </div>
+            <div class="ytp-panel-menu" id="quality" hidden>
+                <button role="menuitemradio" aria-checked="false" onclick="this.setAttribute('aria-checked','true');document.querySelector('#quality').hidden=true">240p</button>
+            </div>''')
+        self.page.goto('https://capture.test/submenu')
+        capture_frames._wait_for_video(self.page)
+        quality = capture_frames._select_youtube_quality(self.page)
+        self.assertEqual(quality['effective'], '240p')
+        # A subsequent visit can open directly in the remembered quality submenu.
+        quality = capture_frames._select_youtube_quality(self.page)
+        self.assertEqual(quality['effective'], '240p')
 
     def test_player_overlay_cannot_override_screenshot_mask(self):
         self.route('overlay', self.html)

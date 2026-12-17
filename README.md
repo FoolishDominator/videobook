@@ -12,6 +12,25 @@
 
 生成任务需要平台访问能力；首次登录、登录过期或缺少执行权限时，助手会说明需要用户完成的具体动作。当前会话恢复进度依据磁盘产物和检查点。
 
+## Codex Cloud
+
+在手机 ChatGPT 的 Codex 中选择 **云端 → VideoBook**。每次新任务都有独立工作区，续做同一视频请打开原任务。没有指定工作目录时，可在消息前写“按 videobook/AGENTS.md 执行”。
+
+| 手机消息 | 结果 |
+| --- | --- |
+| 只发一个视频链接 | 生成中文图文电子书，交付文件 |
+| 视频链接 + 生成并发布到 Lessons | 验证后发布课程笔记，返回线上页面 |
+| 视频链接 + 生成并发布到 Podcast，专题为 XXX | 发布到播客栏目并归入专题 |
+| 视频链接 + 只订正字幕 | 交付订正稿与修改记录 |
+
+### 一次性准备
+
+1. 在 Codex 云端创建仅自己可用的环境，选中 `FoolishDominator/videobook` 和 `FoolishDominator/FoolishDominator.GitHub.io`。以 `videobook` 为工作目录。多仓库任务若从共同父目录启动，在环境的启动说明中指向 `videobook/AGENTS.md`。
+2. 从 VideoBook 根目录执行 `bash src/setup_cloud.sh`。脚本优先使用 uv 和锁文件，安装基础与转写依赖，检查无头浏览器并跑离线回归。没有 uv 时需系统 Python 3.12+ 和 venv。Linux 回收站使用 `gio`（Debian/Ubuntu 的 `libglib2.0-bin`）。仅在实际转写时下载模型。
+3. 核对安装源、所需视频平台及其媒体域名、两个 GitHub 检出和 `foolishdominator.github.io` 的网络可达性。转写需能访问模型源。确认测试结果后保存并发布环境。不要在可复用环境快照中放入平台登录态、密钥或历史产物。
+
+日常任务使用 `.venv/bin/python`。公开视频先匿名获取，需登录时只在该次任务的云桌面中操作。若平台限制云端访问，可在同一任务附上有权使用的视频或字幕。未公开的成品请及时下载，原任务中的文件不会自动出现在下一个新任务中。
+
 ## 环境准备
 
 使用 Python 3.12 或更新版本。依赖的唯一维护位置是 `pyproject.toml`，`uv.lock` 固定解析结果。推荐使用 uv：
@@ -38,7 +57,7 @@ uv sync --locked --extra asr
 # pip 环境对应：python -m pip install -e ".[asr]"
 ```
 
-浏览器截帧需要已安装 Chrome。专用配置的一次性登录：
+浏览器截帧优先使用 Chrome，也可使用 Linux 系统 Chromium 或 `python -m playwright install chromium` 安装的浏览器。需要登录时运行：
 
 ```powershell
 uv run python src/capture_frames.py --setup-profile
@@ -78,9 +97,9 @@ python src/pipeline.py serve <video_id>
 
 完整流程生成 `transcript.corrected.txt`、`corrections.json`、`translation.json`、`book.tagged.md`、`book.md`、`images/` 和 `book.html`。需要翻译时另存 `transcript.translated.txt`，保留原语言订正稿；无需翻译时在 `translation.json` 记录相同的源语言和目标语言并沿用订正稿。`run.json` 记录检查点；原始字幕供追溯与恢复。每次生成或发布验证完成后执行[清理约定](.agents/skills/videobook/references/cleanup.md)，将临时截图、下载媒体等送入系统回收站。`python src/cleanup.py <video_id>` 预览清单，添加 `--apply` 执行。旧任务恢复时需补齐 `translated` 阶段并复核后续产物，已有成品保留。
 
-本地生成完成后，需要发布时明确告诉助手。公开课程笔记发布到个人主页的 [Lessons](https://foolishdominator.github.io/lessons/)，与主页共用样式；本仓库用于生成笔记。发布命令需要通过 `--site-repo` 指定主页仓库的本地路径，操作见 [发布说明](.agents/skills/videobook/references/publishing.md)。
+本地生成完成后，需要发布时明确告诉助手。公开课程笔记发布到个人主页的 [Lessons](https://foolishdominator.github.io/lessons/)，播客与访谈笔记发布到 [Podcast](https://foolishdominator.github.io/podcast/)，两个栏目与主页共用样式。发布命令通过 `--site-repo` 指定主页仓库的本地路径，通过 `--section podcast` 选择 Podcast（默认 Lessons）；操作见 [发布说明](.agents/skills/videobook/references/publishing.md)。
 
-发布后的笔记按课程和固定课时目录组织，修改标题保留网址。课程归属与已有站点迁移统一由发布脚本维护，具体命令见上述发布说明。
+Lessons 笔记按课程和固定课时目录组织，Podcast 可按作者或节目收录到专题页面。修改标题保留笔记网址，归属与已有站点迁移统一由发布脚本维护，具体命令见上述发布说明。
 
 ## 开发检查
 
@@ -90,4 +109,4 @@ python -m unittest discover -s tests
 
 检查覆盖字幕修改追溯、译稿对应关系与版本、缺图与占位符、检查点失效和本地预览。实际字幕获取、登录画质和 AI 编辑质量需要在生成任务中验证。
 
-浏览器截帧回归测试使用本地生成的视频检查就绪等待、页面重试、画质菜单和原生尺寸；安装 Chrome 时自动运行，无 Chrome 时跳过，不访问在线视频。
+浏览器截帧回归测试使用本地生成的视频检查就绪等待、页面重试、画质菜单和原生尺寸。检测到 Chrome 或 Chromium 时自动运行，不访问在线视频。
